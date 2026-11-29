@@ -300,4 +300,85 @@ class ReaderModelTest {
         model.reportAspect(2, 0.7f)
         assertEquals(2 to 1, model.page to model.half)
     }
+
+    private val tenPages =
+        org.nekomanga.shared.model.PageList((1..10).map { "https://img.test/$it.jpg" })
+
+    @Test
+    fun theNextChaptersPagesAreFetchedNearTheEndAndUsedOnArrival() = runTest {
+        val asked = mutableListOf<String>()
+        val model =
+            ReaderModel(
+                backgroundScope,
+                MangaDexApi(threePages),
+                manga,
+                listOf(chapter("1"), chapter("2")),
+                0,
+                pageSource = {
+                    asked += it.id
+                    tenPages
+                },
+            )
+        model.start()
+        runCurrent()
+        model.page = 6
+        runCurrent()
+        assertEquals(listOf("c1"), asked)
+
+        model.page = 7
+        runCurrent()
+        assertEquals(listOf("c1", "c2"), asked)
+        model.page = 8
+        runCurrent()
+        model.nextChapter()
+        runCurrent()
+
+        assertEquals(listOf("c1", "c2"), asked)
+        assertEquals(10, model.pageCount)
+    }
+
+    @Test
+    fun aPrefetchIsDroppedWhenDataSaverChangesOrItCameBackEmpty() = runTest {
+        var saver = false
+        val asked = mutableListOf<String>()
+        fun model(pages: (String) -> org.nekomanga.shared.model.PageList) =
+            ReaderModel(
+                backgroundScope,
+                MangaDexApi(threePages),
+                manga,
+                listOf(chapter("1"), chapter("2")),
+                0,
+                dataSaver = { saver },
+                pageSource = {
+                    asked += it.id
+                    pages(it.id)
+                },
+            )
+
+        val toggled = model { tenPages }
+        toggled.start()
+        runCurrent()
+        toggled.page = 9
+        runCurrent()
+        saver = true
+        toggled.nextChapter()
+        runCurrent()
+        assertEquals(listOf("c1", "c2", "c2"), asked)
+
+        asked.clear()
+        saver = false
+        val empty = model { id ->
+            if (id == "c2" && asked.count { it == "c2" } == 1)
+                org.nekomanga.shared.model.PageList(emptyList())
+            else tenPages
+        }
+        empty.start()
+        runCurrent()
+        empty.page = 9
+        runCurrent()
+        empty.nextChapter()
+        runCurrent()
+        assertEquals(listOf("c1", "c2", "c2"), asked)
+        assertEquals(10, empty.pageCount)
+    }
 }

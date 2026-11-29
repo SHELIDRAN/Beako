@@ -4,8 +4,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.nekomanga.shared.library.LibraryStore
 import org.nekomanga.shared.mangadex.MangaDexApi
@@ -265,10 +268,11 @@ class ReaderModel(
      * reading, not when it opens there (paging back into the previous chapter).
      */
     private fun record(markRead: Boolean = true) {
-        val store = library ?: return
         val count = pageCount
         if (count == 0) return
         val current = page.coerceIn(0, count - 1)
+        if (current >= count - 3) prefetchNext()
+        val store = library ?: return
         store.recordProgress(title, chapter, current, incognito())
         // A last-page spread counts once its second half is shown; a pair once it's on screen.
         val shownLast = if (pairedWithNext(current)) current + 1 else current
@@ -299,6 +303,47 @@ class ReaderModel(
         load()
     }
 
+    /** The next chapter's page list, fetched near the end of this one. */
+    private class Prefetch(val key: String, val pages: Deferred<PageList?>, val at: Long)
+
+    private var next: Prefetch? = null
+
+    private fun pagesKey(target: Chapter) = "${target.id}|${dataSaver()}"
+
+    private suspend fun fetchPages(target: Chapter): PageList =
+        pageSource?.invoke(target) ?: mangaDex.pages(target.id, dataSaver())
+
+    private fun prefetchNext() {
+        if (!hasNext) return
+        val target = chapters[nextIndex]
+        val key = pagesKey(target)
+        if (next?.key == key || target.externalUrl != null || localPages(target) != null) return
+        next?.pages?.cancel()
+        // Not a child of [job], which each chapter load cancels. Failures stay inside: null.
+        val pages = scope.async {
+            try {
+                fetchPages(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+        next = Prefetch(key, pages, System.nanoTime())
+    }
+
+    /** The prefetched list for [target] when it's fresh and usable; null means fetch it now. */
+    private suspend fun takePrefetched(target: Chapter): PageList? {
+        val ready = next?.takeIf { it.key == pagesKey(target) } ?: return null
+        next = null
+        // MangaDex image server addresses expire, so an old list is fetched again.
+        if (System.nanoTime() - ready.at > PREFETCH_MAX_AGE_NANOS) {
+            ready.pages.cancel()
+            return null
+        }
+        return ready.pages.await()?.takeIf { it.urls.isNotEmpty() }
+    }
+
     private fun load() {
         job?.cancel()
         pages = Loadable.Loading
@@ -313,7 +358,7 @@ class ReaderModel(
                 val list =
                     localPages(target)?.let { files ->
                         PageList(files.map { LOCAL_PAGE + it.absolutePath })
-                    } ?: pageSource?.invoke(target) ?: mangaDex.pages(target.id, dataSaver())
+                    } ?: takePrefetched(target) ?: fetchPages(target)
                 pages = Loadable.Ready(list)
                 val last = (list.urls.size - 1).coerceAtLeast(0)
                 val start =
@@ -332,6 +377,8 @@ class ReaderModel(
         }
     }
 }
+
+private const val PREFETCH_MAX_AGE_NANOS = 5 * 60 * 1_000_000_000L
 
 /** Pages taller than this (height÷width) are long strips. */
 private const val STRIP_ASPECT = 2.2f

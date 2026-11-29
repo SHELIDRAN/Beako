@@ -3,7 +3,12 @@ package org.nekomanga.desktop.state
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import org.nekomanga.shared.discovery.Discovery
 import org.nekomanga.shared.download.DownloadManager
@@ -62,18 +67,23 @@ class DetailsModel(
         )
         private set
 
-    private var synopsisAsked = false
+    /** The MangaDex id the synopsis was last looked up with ("" before it's known). */
+    private var synopsisAskedFor: String? = null
 
     private fun loadSynopsis() {
-        if (synopsis.isNotBlank() || synopsisAsked || title.source == Sources.LOCAL) return
-        synopsisAsked = true
-        scope.launch {
-            val found = discovery.synopsis(title, mangaDexId) ?: return@launch
-            synopsis = found
-            // Library titles keep it, for next time and offline.
-            if (library.contains(title)) {
-                library.refreshTitle(LibraryEntry.keyOf(title), title.copy(description = found))
-            }
+        val key = mangaDexId.orEmpty()
+        if (synopsis.isNotBlank() || synopsisAskedFor == key || title.source == Sources.LOCAL)
+            return
+        synopsisAskedFor = key
+        scope.launch { discovery.synopsis(title, mangaDexId)?.let(::useSynopsis) }
+    }
+
+    private fun useSynopsis(found: String) {
+        if (found.isBlank()) return
+        synopsis = found
+        // Library titles keep it, for next time and offline.
+        if (library.contains(title)) {
+            library.refreshTitle(LibraryEntry.keyOf(title), title.copy(description = found))
         }
     }
 
@@ -223,7 +233,12 @@ class DetailsModel(
         }
     }
 
-    fun retry() = load()
+    fun retry() {
+        fetchGeneration++
+        chapterFetches.clear()
+        synopsisAskedFor = null
+        load()
+    }
 
     /** The library's contents, for the page to follow changes as they happen. */
     val libraryData = library.data
@@ -389,63 +404,86 @@ class DetailsModel(
         chapters = Loadable.Loading
         mangaDexError = null
         mangaDexChecked = false
-        scope.launch {
-            val entry = library.entry(title)
-            // MangaDex first (it's quick and keyed by shared ids), then installed sources.
-            val mangaDexMatch =
-                try {
-                    (mangaDexId ?: discovery.findOnMangaDex(title)?.id)
-                        ?.let { id ->
-                            if (mangaDexId == null) {
-                                mangaDexId = id
-                                if (library.contains(title)) library.setMangaDexId(title, id)
-                            }
-                            SourceMatch(Sources.MANGADEX, MangaDexApi.SERVICE, id)
-                        }
-                        .also { loadSynopsis() }
-                } catch (e: ApiError) {
-                    loadSynopsis()
-                    if (readingSources == null) {
-                        chapters = Loadable.Failed(e.message.orEmpty())
-                        return@launch
-                    }
-                    mangaDexError = e.message.orEmpty()
-                    null
-                }
-            mangaDexChecked = true
-            val remembered =
-                entry?.sourceLinks.orEmpty().mapNotNull { (sourceId, url) ->
-                    readingSources?.nameOf(sourceId)?.let { SourceMatch(sourceId, it, url) }
-                }
-            availableOn = listOfNotNull(mangaDexMatch) + remembered
-            selectedSource = pick(entry?.readingSource)
-            if (selectedSource != null) loadChapters()
-            searchExtensions(entry?.readingSource)
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            try {
+                loadSources()
+            } finally {
+                // Also when a retry cancels this load before the search is merged.
+                searchingSources = false
+            }
         }
     }
+
+    /** MangaDex and the installed sources, searched side by side. */
+    private suspend fun CoroutineScope.loadSources() {
+        val entry = library.entry(title)
+        val remembered =
+            entry?.sourceLinks.orEmpty().mapNotNull { (sourceId, url) ->
+                readingSources?.nameOf(sourceId)?.let { SourceMatch(sourceId, it, url) }
+            }
+        // Installed sources are searched while MangaDex is checked; results merge after it.
+        val sources = readingSources?.takeIf { it.hasExtensions }
+        val search = sources?.let {
+            searchingSources = true
+            async { it.check(title, skip = remembered.map { m -> m.sourceId }.toSet()) }
+        }
+        val mangaDexMatch =
+            try {
+                (mangaDexId
+                        ?: discovery.findOnMangaDex(title)?.let { found ->
+                            // Search results carry the description: no second request.
+                            if (synopsis.isBlank()) useSynopsis(cleanOrEmpty(found.description))
+                            found.id
+                        })
+                    ?.let { id ->
+                        if (mangaDexId == null) {
+                            mangaDexId = id
+                            if (library.contains(title)) library.setMangaDexId(title, id)
+                        }
+                        SourceMatch(Sources.MANGADEX, MangaDexApi.SERVICE, id)
+                    }
+                    .also { loadSynopsis() }
+            } catch (e: ApiError) {
+                loadSynopsis()
+                if (readingSources == null) {
+                    chapters = Loadable.Failed(e.message.orEmpty())
+                    return
+                }
+                mangaDexError = e.message.orEmpty()
+                null
+            }
+        mangaDexChecked = true
+        availableOn = listOfNotNull(mangaDexMatch) + remembered
+        selectedSource = pick(entry?.readingSource)
+        if (selectedSource != null) loadChapters()
+        searchExtensions(entry?.readingSource, search)
+    }
+
+    private var loadJob: Job? = null
 
     /** The saved choice when it's available, else MangaDex, else the first installed source. */
     private fun pick(saved: String?): String? =
         availableOn.firstOrNull { it.sourceId == saved }?.sourceId
             ?: availableOn.firstOrNull()?.sourceId
 
-    private suspend fun searchExtensions(saved: String?) {
-        val sources = readingSources
-        if (sources == null || !sources.hasExtensions) {
+    private suspend fun searchExtensions(saved: String?, search: Deferred<List<SourceCheck>>?) {
+        if (search == null) {
             if (selectedSource == null) chapters = noSource()
             return
         }
-        searchingSources = true
+        // Merged into the current list (which already has MangaDex), with the spinner kept on.
         val found =
             try {
-                val checks = sources.check(title, skip = availableOn.map { it.sourceId }.toSet())
+                val checks = search.await()
                 sourceChecks = checks
-                checks.mapNotNull { it.match }
+                val found = checks.mapNotNull { it.match }
+                val known = availableOn.map { it.sourceId }.toSet()
+                availableOn = availableOn + found.filter { it.sourceId !in known }
+                found
             } finally {
                 searchingSources = false
             }
-        val known = availableOn.map { it.sourceId }.toSet()
-        availableOn = availableOn + found.filter { it.sourceId !in known }
         if (found.isNotEmpty() && library.contains(title)) {
             library.setSourceLinks(title, found.associate { it.sourceId to it.url })
         }
@@ -479,29 +517,71 @@ class DetailsModel(
         if (library.contains(title)) library.switchReadingSource(title, match.sourceId)
         filledFrom.clear()
         gapJob?.cancel()
+        chaptersJob?.cancel()
         chapters = Loadable.Loading
-        scope.launch {
-            chapters =
-                try {
-                    val list =
-                        when (match.sourceId) {
-                            Sources.LOCAL ->
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    local?.chapters(title).orEmpty()
-                                }
-                            Sources.MANGADEX -> {
-                                loadVolumeCovers(match.url)
-                                mangaDex.allChapters(match.url, languages())
-                            }
-                            else -> readingSources?.chapters(match.sourceId, match.url).orEmpty()
-                        }
-                    library.entry(title)?.let { library.recordCheck(it.key, visibleOf(list)) }
-                    Loadable.Ready(list)
-                } catch (e: ApiError) {
-                    Loadable.Failed(e.message.orEmpty())
+        chaptersJob = scope.launch {
+            val result =
+                if (match.sourceId == Sources.LOCAL) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        Result.success(local?.chapters(title).orEmpty())
+                    }
+                } else {
+                    if (match.sourceId == Sources.MANGADEX) loadVolumeCovers(match.url)
+                    chaptersOf(match).await()
                 }
+            chapters =
+                result.fold(
+                    { list ->
+                        library.entry(title)?.let { library.recordCheck(it.key, visibleOf(list)) }
+                        Loadable.Ready(list)
+                    },
+                    { Loadable.Failed(it.message.orEmpty()) },
+                )
             fillGaps()
         }
+    }
+
+    private var chaptersJob: Job? = null
+
+    /** Bumped by retry, so a request from before it can't forget one made after. */
+    private var fetchGeneration = 0
+
+    /**
+     * One chapter-list request per source, shared by everyone asking while it runs, so switching
+     * source or filling gaps never downloads a list twice. Failed and empty lists are forgotten, so
+     * the next ask tries again.
+     */
+    private val chapterFetches =
+        java.util.concurrent.ConcurrentHashMap<String, Deferred<Result<List<Chapter>>>>()
+
+    private fun chaptersOf(match: SourceMatch): Deferred<Result<List<Chapter>>> {
+        val mangaDexSource = match.sourceId == Sources.MANGADEX
+        val languages = if (mangaDexSource) languages() else emptyList()
+        val key = "${match.sourceId}|${match.url}|${languages.joinToString(",")}"
+        chapterFetches[key]?.let {
+            return it
+        }
+        val generation = fetchGeneration
+        // Not a child of the caller's job: cancelling a gap pass mustn't stop a shared request.
+        val fetch = scope.async {
+            val result =
+                try {
+                    Result.success(
+                        if (mangaDexSource) mangaDex.allChapters(match.url, languages)
+                        else readingSources?.chapters(match.sourceId, match.url).orEmpty(),
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            if (result.getOrNull().isNullOrEmpty() && generation == fetchGeneration) {
+                chapterFetches.remove(key)
+            }
+            result
+        }
+        chapterFetches[key] = fetch
+        return fetch
     }
 
     /**
@@ -518,15 +598,10 @@ class DetailsModel(
         gapJob = scope.launch {
             val present = base.mapNotNull { it.number?.toDoubleOrNull() }.toMutableSet()
             val extra = mutableListOf<Chapter>()
-            for (other in others) {
-                val list =
-                    try {
-                        if (other.sourceId == Sources.MANGADEX)
-                            mangaDex.allChapters(other.url, languages())
-                        else readingSources?.chapters(other.sourceId, other.url).orEmpty()
-                    } catch (e: ApiError) {
-                        continue
-                    }
+            // Fetched together; merged in source order, so the first source still wins a number.
+            val lists = others.map { chaptersOf(it) }.awaitAll()
+            for ((other, result) in others.zip(lists)) {
+                val list = result.getOrNull() ?: continue
                 for (chapter in list) {
                     val number = chapter.number?.toDoubleOrNull() ?: continue
                     if (present.add(number)) {
@@ -551,7 +626,7 @@ class DetailsModel(
         }
     }
 
-    private var gapJob: kotlinx.coroutines.Job? = null
+    private var gapJob: Job? = null
 
     /** Why MangaDex couldn't be checked, shown when no other source has the title either. */
     private var mangaDexError: String? = null
