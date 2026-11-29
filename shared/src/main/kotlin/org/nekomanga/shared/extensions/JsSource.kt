@@ -136,10 +136,6 @@ class JsSource(
             .orEmpty()
     }
 
-    /** The source's own settings, as declared by its script. */
-    suspend fun preferenceDefinitions(): List<JsonElement> =
-        call("getSourcePreferences()", async = false).items()
-
     private fun pageOf(json: JsonElement?): ExtensionPage =
         ExtensionPage(
             titles =

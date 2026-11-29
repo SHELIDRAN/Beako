@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.nekomanga.shared.auth.buildQuery
@@ -123,12 +122,6 @@ class ComickTracker(private val connection: ComickAccount) : Tracker {
         val response =
             connection.send(HttpRequest.json(method, url("me/library/$remoteId"), sent.toString()))
         return parseEntry(response["data"]) ?: Track(service, remoteId, status, progress, score)
-    }
-
-    /** Clears the rating on Comick (null clears; omitting a field keeps it). */
-    suspend fun clearScore(remoteId: String) {
-        val body = buildJsonObject { put("rating", JsonNull) }
-        connection.send(HttpRequest.json("PATCH", url("me/library/$remoteId"), body.toString()))
     }
 
     override suspend fun remove(remoteId: String) {

@@ -178,10 +178,6 @@ class LibraryStore(
         data.copy(entries = data.entries.map { it.copy(tracks = it.tracks - service) })
     }
 
-    fun setReadingSource(title: Title, sourceId: String) = update { data ->
-        data.withEntry(LibraryEntry.keyOf(title)) { it.copy(readingSource = sourceId) }
-    }
-
     fun setSourceLinks(title: Title, links: Map<String, String>) = update { data ->
         data.withEntry(LibraryEntry.keyOf(title)) { it.copy(sourceLinks = it.sourceLinks + links) }
     }
@@ -428,10 +424,6 @@ class LibraryStore(
 
     /** Writes any pending change now. */
     fun flush() = writer.flush()
-
-    /** The last failed save, if any, for the UI to report. */
-    val lastSaveError: IOException?
-        get() = writer.lastError
 
     companion object {
         const val MAX_HISTORY = 500

@@ -9,7 +9,6 @@ import org.nekomanga.shared.diagnostics.DiagnosticLog
 import org.nekomanga.shared.mangadex.MangaDexApi
 import org.nekomanga.shared.model.Chapter
 import org.nekomanga.shared.model.PageList
-import org.nekomanga.shared.model.Sources
 import org.nekomanga.shared.model.Title
 import org.nekomanga.shared.net.ApiError
 
@@ -283,8 +282,5 @@ class ReadingSources(
                     chapter.dateUpload?.let { Instant.ofEpochMilli(it).toString() }.orEmpty(),
             )
         }
-
-        /** Whether [title] lives on MangaDex or an extension. */
-        fun isMangaDex(source: String) = source == Sources.MANGADEX
     }
 }

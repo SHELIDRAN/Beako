@@ -153,9 +153,6 @@ class ComickApi(
     /** Every community tag with at least one title, most used first. */
     suspend fun tags(): List<ComickTag> = parseTags(get("category/", emptyList()))
 
-    /** The 300 most-used community tags. */
-    suspend fun popularTags(): List<ComickTag> = parseTags(get("category/popular", emptyList()))
-
     private suspend fun get(path: String, params: List<Pair<String, String>>): JsonElement {
         limiter.acquire()
         return http.getJson(SERVICE, buildUrl(baseUrl, path, params))

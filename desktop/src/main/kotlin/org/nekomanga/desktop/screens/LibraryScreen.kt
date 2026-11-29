@@ -282,14 +282,3 @@ private fun GroupHeader(group: LibraryGroup, folded: Boolean, onToggle: () -> Un
         )
     }
 }
-
-/** A row of items with its label, used by the screens' toolbars. */
-@Composable
-internal fun ToolbarRow(content: @Composable () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        content()
-    }
-}

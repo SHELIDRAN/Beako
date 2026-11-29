@@ -101,6 +101,3 @@ fun Modifier.dropShadows(shape: Shape, shadows: List<Shadow>): Modifier =
 /** Draws [shadows] inside the content's edge, in order. */
 fun Modifier.innerShadows(shape: Shape, shadows: List<Shadow>): Modifier =
     shadows.fold(this) { m, s -> m.innerShadow(shape, s) }
-
-/** The rim colour between two states, for borders that change with hover or selection. */
-fun mix(from: Color, to: Color, t: Float): Color = lerp(from, to, t.coerceIn(0f, 1f))

@@ -153,11 +153,6 @@ class DownloadManager(
         finished.update { it + 1 }
     }
 
-    fun deleteTitle(title: Title) {
-        titleDir(title).deleteRecursively()
-        finished.update { it + 1 }
-    }
-
     private val lock = Any()
 
     /**

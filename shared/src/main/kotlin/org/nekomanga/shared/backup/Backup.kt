@@ -31,9 +31,6 @@ data class BeakoBackup(
     }
 }
 
-/** What a restore found. */
-data class RestoreResult(val titles: Int, val added: Int, val settings: Settings?)
-
 object Backups {
 
     fun write(file: File, backup: BeakoBackup) {

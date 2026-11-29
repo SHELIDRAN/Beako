@@ -9,14 +9,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,7 +42,6 @@ import dev.chrisbanes.haze.hazeSource
 import org.nekomanga.desktop.components.AccountSlot
 import org.nekomanga.desktop.components.DefaultAccountSlots
 import org.nekomanga.desktop.components.Destination
-import org.nekomanga.desktop.components.GlassIconButton
 import org.nekomanga.desktop.components.Sidebar
 import org.nekomanga.desktop.components.SidebarPanelReserve
 import org.nekomanga.desktop.components.SidebarRailWidth
@@ -251,18 +246,6 @@ internal fun PlaceholderScreen(destination: Destination) {
             style = MaterialTheme.typography.displaySmall,
             color = BeakoColors.Text,
         )
-    }
-}
-
-/** Stand-in for a page that isn't built yet, with a way back. */
-@Composable
-internal fun PlaceholderPage(name: String, onBack: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        GlassIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack, swingFrom = -90f)
-        Text(name, style = MaterialTheme.typography.displaySmall, color = BeakoColors.Text)
     }
 }
 

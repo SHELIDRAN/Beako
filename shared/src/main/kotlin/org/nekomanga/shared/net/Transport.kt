@@ -110,9 +110,6 @@ class OkHttpTransport(private val client: OkHttpClient, private val userAgent: S
     }
 }
 
-/** Lets a transport stand in where only GET is needed. */
-fun HttpTransport.asFetcher(): HttpFetcher = HttpFetcher { url -> send(HttpRequest("GET", url)) }
-
 /**
  * Sends [request] and returns the JSON response, turning failures into [ApiError]s the same way
  * [getJson] does. 401 and 403 become [ApiError.Unauthorized] so callers can refresh or reconnect.

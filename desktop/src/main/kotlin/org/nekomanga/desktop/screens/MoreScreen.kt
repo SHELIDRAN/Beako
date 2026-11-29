@@ -62,7 +62,6 @@ import org.nekomanga.desktop.theme.glass
 import org.nekomanga.shared.download.DownloadManager
 import org.nekomanga.shared.download.DownloadState
 import org.nekomanga.shared.library.LibraryStore
-import org.nekomanga.shared.library.Settings
 import org.nekomanga.shared.library.SettingsStore
 
 /** The More screen: stats, modes, the download queue and appearance settings. */
@@ -575,9 +574,6 @@ internal fun ToggleRow(
         )
     }
 }
-
-/** For tests: the label a sidebar mode shows. */
-internal fun Settings.sidebarText() = sidebarLabel(sidebarMode)
 
 /** A slider that previews while dragging and saves when released. */
 @Composable
